@@ -1341,12 +1341,15 @@ fn transfer_inner(
 ///
 /// The copy into place is the one every other copy gets: it always went to Windows' engine, which asked about names already in the
 /// folder in its own dialog, one file after the other, while a copy from a folder asks in ours (issue 8088).
+/// It takes its turn like them too, unpacking included: that reads and writes the same disks (a review of pull request 9444).
 fn copy_out_of_archive(cx: &mut App, sources: Vec<std::path::PathBuf>, dest: std::path::PathBuf) {
     let title = format!("{} {} → {}", t!("Arşivden kopyalanıyor:"), named(&sources), short(&dest));
     let route = route_of(&sources, &dest);
     let ask = crate::archive_view::password_asker(cx);
     let open = crate::archive_view::OpenPlace::of_items(&sources);
     let (fast, verify, limit) = copy_settings(cx);
+    let queue_one = cx.global::<crate::settings::Settings>().copy_queue_one;
+    let queue_slot = transfer_queue().reserve();
     let (reread, noted) = reread_after();
     let on_done: OnDone = Box::new(move |_, cx: &mut App| {
         reread(cx);
@@ -1357,6 +1360,10 @@ fn copy_out_of_archive(cx: &mut App, sources: Vec<std::path::PathBuf>, dest: std
         title,
         move |t| {
             let _open = open;
+            let _queue_slot = queue_slot;
+            if queue_one && !_queue_slot.wait_turn(&t.cancel, || (t.on_progress)(0, 0, Some(t!("Sırada bekliyor…").to_string()))) {
+                return Ok(false);
+            }
             let cancel = t.cancel.clone();
             let mut prog = archive_progress(&t);
             // Unpack onto the destination's own drive when possible so the free-space check measures it, not %TEMP% (issue 6749).
